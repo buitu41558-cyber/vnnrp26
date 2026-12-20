@@ -42,11 +42,13 @@ export default function FeatPage() {
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState(null);
   const [feats, setFeats] = useState([]);
+  const [files, setFiles] = useState([]);
+  const [fileKey, setFileKey] = useState(0);
 
   const loadFeats = async () => {
     const { data, error } = await supabase
       .from('feats')
-      .select('id, type, subtype, title, status, created_at')
+      .select('id, type, subtype, title, status, image_urls, created_at')
       .order('created_at', { ascending: false });
     if (!error) setFeats(data || []);
   };
@@ -60,6 +62,24 @@ export default function FeatPage() {
     });
   }, []);
 
+  const onFilesChange = (e) => {
+    const chosen = Array.from(e.target.files || []);
+    if (chosen.length > 5) {
+      setMessage({ kind: 'error', text: 'Tối đa 5 ảnh cho mỗi feat.' });
+      setFiles([]);
+      setFileKey((k) => k + 1);
+      return;
+    }
+    if (chosen.some((f) => f.size > 5 * 1024 * 1024)) {
+      setMessage({ kind: 'error', text: 'Mỗi ảnh tối đa 5 MB.' });
+      setFiles([]);
+      setFileKey((k) => k + 1);
+      return;
+    }
+    setMessage(null);
+    setFiles(chosen);
+  };
+
   const submit = async (e) => {
     e.preventDefault();
     setMessage(null);
@@ -68,11 +88,26 @@ export default function FeatPage() {
       return;
     }
     setSending(true);
+    const imageUrls = [];
+    for (const file of files) {
+      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase();
+      const path = user.id + '/' + crypto.randomUUID() + '.' + ext;
+      const { error: upErr } = await supabase.storage
+        .from('feat-images')
+        .upload(path, file, { contentType: file.type });
+      if (upErr) {
+        setSending(false);
+        setMessage({ kind: 'error', text: 'Tải ảnh thất bại: ' + upErr.message });
+        return;
+      }
+      imageUrls.push(supabase.storage.from('feat-images').getPublicUrl(path).data.publicUrl);
+    }
     const { error } = await supabase.from('feats').insert({
       type,
       subtype: type === 'army' ? subtype : null,
       title: title.trim(),
       content: content.trim(),
+      image_urls: imageUrls,
     });
     setSending(false);
     if (error) {
@@ -82,6 +117,8 @@ export default function FeatPage() {
     setTitle('');
     setContent('');
     setSubtype('');
+    setFiles([]);
+    setFileKey((k) => k + 1);
     setMessage({ kind: 'ok', text: 'Đã gửi feat, đang chờ duyệt.' });
     loadFeats();
   };
@@ -166,6 +203,18 @@ export default function FeatPage() {
             />
           </div>
 
+          <div className="field">
+            <label htmlFor="images">Ảnh đính kèm (tối đa 5 ảnh, mỗi ảnh 5 MB)</label>
+            <input
+              key={fileKey}
+              id="images"
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              multiple
+              onChange={onFilesChange}
+            />
+          </div>
+
           <button className="btn btn-discord" type="submit" disabled={sending}>
             {sending ? 'Đang gửi...' : 'Gửi feat'}
           </button>
@@ -185,6 +234,13 @@ export default function FeatPage() {
                   {typeLabel(f.type)}
                   {f.subtype ? ' · ' + subtypeLabel(f.subtype) : ''}
                 </div>
+                {f.image_urls && f.image_urls.length > 0 && (
+                  <div className="thumbs">
+                    {f.image_urls.map((u) => (
+                      <img key={u} src={u} alt="" className="thumb" />
+                    ))}
+                  </div>
+                )}
               </div>
               <span className="badge">{STATUS[f.status] || f.status}</span>
             </li>
