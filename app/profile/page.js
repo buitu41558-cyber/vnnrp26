@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { supabase } from '../../lib/supabase';
 
 export default function Profile() {
@@ -13,13 +14,27 @@ export default function Profile() {
     });
   }, []);
 
-  if (loading) return <p>Đang tải...</p>;
+  const logout = async () => {
+    await supabase.auth.signOut();
+    window.location.href = '/';
+  };
+
+  if (loading) {
+    return (
+      <main className="container">
+        <p className="lead">Đang tải...</p>
+      </main>
+    );
+  }
 
   if (!user) {
     return (
-      <main>
-        <p>Bạn chưa đăng nhập.</p>
-        <a href="/">Về trang chủ để đăng nhập</a>
+      <main className="container">
+        <h1 className="title">Hồ sơ</h1>
+        <p className="lead">Bạn cần đăng nhập để xem hồ sơ.</p>
+        <Link href="/" className="btn btn-discord">
+          Về trang chủ để đăng nhập
+        </Link>
       </main>
     );
   }
@@ -29,20 +44,24 @@ export default function Profile() {
   const avatar = meta.avatar_url || meta.picture;
 
   return (
-    <main>
-      <h1>Hồ sơ</h1>
-      {avatar && (
-        <img
-          src={avatar}
-          alt="Avatar"
-          width={96}
-          height={96}
-          style={{ borderRadius: '50%' }}
-        />
-      )}
-      <h2>{name}</h2>
-      <p>Vai: (sẽ làm ở bước B)</p>
-      <a href="/">Về trang chủ</a>
+    <main className="container">
+      <h1 className="title">Hồ sơ</h1>
+      <p className="lead">Thông tin lấy từ tài khoản Discord của bạn.</p>
+      <div className="card">
+        <div className="profile-head">
+          {avatar && <img className="avatar" src={avatar} alt="Avatar" />}
+          <h2>{name}</h2>
+        </div>
+        <div className="row">
+          <span className="row-label">Vai</span>
+          <span className="badge">Chưa phân vai</span>
+        </div>
+      </div>
+      <div className="stack">
+        <button className="btn btn-danger" onClick={logout}>
+          Đăng xuất
+        </button>
+      </div>
     </main>
   );
 }
