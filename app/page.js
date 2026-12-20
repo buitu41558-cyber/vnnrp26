@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { supabase } from '../lib/supabase';
 
 export default function Home() {
@@ -23,20 +24,37 @@ export default function Home() {
       options: { redirectTo: window.location.origin },
     });
 
-  const logout = () => supabase.auth.signOut();
+  if (loading) {
+    return (
+      <main className="container">
+        <p className="lead">Đang tải...</p>
+      </main>
+    );
+  }
 
-  if (loading) return <p>Đang tải...</p>;
+  const meta = user?.user_metadata || {};
+  const name = meta.full_name || meta.name || 'người chơi';
 
   return (
-    <main>
-      <h1>NRP Việt Nam</h1>
+    <main className="container">
+      <h1 className="title">NRP Việt Nam</h1>
+      <p className="lead">
+        Dẫn dắt một quốc gia qua đầu thế kỷ 20. Thế giới bắt đầu từ năm 1901.
+      </p>
       {user ? (
-        <>
-          <p>Xin chào, {user.user_metadata?.full_name || user.user_metadata?.name || 'người chơi'}!</p>
-          <button onClick={logout}>Đăng xuất</button>
-        </>
+        <div className="card">
+          <p className="card-text">Xin chào, {name}.</p>
+          <Link href="/profile" className="btn btn-quiet">
+            Xem hồ sơ
+          </Link>
+        </div>
       ) : (
-        <button onClick={login}>Đăng nhập bằng Discord</button>
+        <div className="card">
+          <p className="card-text">Đăng nhập bằng Discord để vào chơi.</p>
+          <button className="btn btn-discord" onClick={login}>
+            Đăng nhập bằng Discord
+          </button>
+        </div>
       )}
     </main>
   );
