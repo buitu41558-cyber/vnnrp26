@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { supabase } from '../../lib/supabase';
 
 const TYPES = [
-  { value: 'news', label: 'News (báo) quốc gia' },
+  { value: 'registration', label: 'Đăng ký quốc gia' },
   { value: 'army', label: 'Quân đội' },
   { value: 'society', label: 'Xã hội' },
   { value: 'government', label: 'Chính quyền' },
@@ -24,7 +24,7 @@ const STATUS = {
 };
 
 function typeLabel(type) {
-  if (type === 'registration') return 'Đăng ký quốc gia';
+  if (type === 'news') return 'News (báo) quốc gia';
   return TYPES.find((t) => t.value === type)?.label || type;
 }
 
@@ -35,7 +35,7 @@ function subtypeLabel(subtype) {
 export default function FeatPage() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [type, setType] = useState('news');
+  const [type, setType] = useState('registration');
   const [subtype, setSubtype] = useState('');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
