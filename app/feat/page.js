@@ -23,6 +23,9 @@ const STATUS = {
 };
 
 const MAX_BYTES = 5 * 1024 * 1024;
+const MAX_POP = 15; // triệu người
+const MAX_GDP = 35; // tỷ
+const MAX_PERCAP = 2334; // GDP bình quân tối đa (35 tỷ / 15 triệu, làm tròn lên)
 
 function typeLabel(type) {
   if (type === 'registration') return 'Đăng ký quốc gia';
@@ -38,15 +41,27 @@ function fileExt(file) {
   return (file.name.split('.').pop() || 'jpg').toLowerCase();
 }
 
+function perCapita(popM, gdpB) {
+  if (!(popM > 0) || !(gdpB > 0)) return null;
+  return (gdpB / popM) * 1000;
+}
+
+function fmt(n, digits = 0) {
+  return Number(n).toLocaleString('vi-VN', { maximumFractionDigits: digits });
+}
+
 export default function FeatPage() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [feats, setFeats] = useState([]);
+  const [editing, setEditing] = useState(null);
   const [type, setType] = useState('army');
   const [subtype, setSubtype] = useState('');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
+  const [popInput, setPopInput] = useState('');
+  const [gdpInput, setGdpInput] = useState('');
   const [files, setFiles] = useState([]);
   const [fileKey, setFileKey] = useState(0);
   const [flagFile, setFlagFile] = useState(null);
@@ -57,7 +72,9 @@ export default function FeatPage() {
   const loadFeats = async () => {
     const { data, error } = await supabase
       .from('feats')
-      .select('id, type, subtype, title, status, flag_url, image_urls, created_at')
+      .select(
+        'id, type, subtype, title, content, status, flag_url, image_urls, population, gdp_billion, created_at'
+      )
       .order('created_at', { ascending: false });
     if (!error) setFeats(data || []);
     setLoaded(true);
@@ -74,9 +91,47 @@ export default function FeatPage() {
 
   const registration = feats.find((f) => f.type === 'registration' && f.status !== 'rejected');
   const mode = !registration ? 'register' : registration.status === 'approved' ? 'open' : 'locked';
-  const effectiveType = mode === 'register' ? 'registration' : type;
+  const effectiveType = editing ? editing.type : mode === 'register' ? 'registration' : type;
+  const isRegisterForm = effectiveType === 'registration';
+  const showForm = Boolean(editing) || mode !== 'locked';
+
+  const popM = parseFloat(popInput);
+  const gdpB = parseFloat(gdpInput);
+  const pc = perCapita(popM, gdpB);
+  const pcTooHigh = pc !== null && pc > MAX_PERCAP;
 
   const fail = (text) => setMessage({ kind: 'error', text });
+
+  const resetForm = () => {
+    setSubtype('');
+    setTitle('');
+    setContent('');
+    setPopInput('');
+    setGdpInput('');
+    setFiles([]);
+    setFileKey((k) => k + 1);
+    setFlagFile(null);
+    setFlagKey((k) => k + 1);
+  };
+
+  const startEdit = (f) => {
+    resetForm();
+    setEditing(f);
+    setType(f.type);
+    setSubtype(f.subtype || '');
+    setTitle(f.title || '');
+    setContent(f.content || '');
+    setPopInput(f.population ? String(f.population / 1000000) : '');
+    setGdpInput(f.gdp_billion != null ? String(f.gdp_billion) : '');
+    setMessage(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const cancelEdit = () => {
+    setEditing(null);
+    resetForm();
+    setMessage(null);
+  };
 
   const onFilesChange = (e) => {
     const chosen = Array.from(e.target.files || []);
@@ -125,15 +180,30 @@ export default function FeatPage() {
       fail('Hãy chọn lục quân, không quân hoặc hải quân.');
       return;
     }
-    if (effectiveType === 'registration' && !flagFile) {
-      fail('Đăng ký quốc gia bắt buộc phải có ảnh cờ.');
-      return;
+
+    if (isRegisterForm) {
+      if (!(popM > 0 && popM <= MAX_POP)) {
+        fail('Dân số phải lớn hơn 0 và tối đa ' + MAX_POP + ' triệu người.');
+        return;
+      }
+      if (!(gdpB > 0 && gdpB <= MAX_GDP)) {
+        fail('GDP phải lớn hơn 0 và tối đa ' + MAX_GDP + ' tỷ.');
+        return;
+      }
+      if (pcTooHigh) {
+        fail('GDP bình quân vượt mức tối đa (khoảng ' + fmt(MAX_PERCAP - 1) + '). Hãy giảm GDP hoặc tăng dân số.');
+        return;
+      }
+      if (!editing && !flagFile) {
+        fail('Đăng ký quốc gia bắt buộc phải có ảnh cờ.');
+        return;
+      }
     }
 
     setSending(true);
 
     let flagUrl = null;
-    if (effectiveType === 'registration') {
+    if (isRegisterForm && flagFile) {
       const res = await uploadImage(flagFile, 'flag-');
       if (res.error) {
         setSending(false);
@@ -154,6 +224,42 @@ export default function FeatPage() {
       imageUrls.push(res.url);
     }
 
+    const numbers = isRegisterForm
+      ? { population: Math.round(popM * 1000000), gdp_billion: gdpB }
+      : {};
+
+    if (editing) {
+      const payload = {
+        subtype: effectiveType === 'army' ? subtype : null,
+        title: title.trim(),
+        content: content.trim(),
+        status: 'pending',
+        ...numbers,
+      };
+      if (flagUrl) payload.flag_url = flagUrl;
+      if (files.length > 0) payload.image_urls = imageUrls;
+
+      const { data, error } = await supabase
+        .from('feats')
+        .update(payload)
+        .eq('id', editing.id)
+        .select('id');
+      setSending(false);
+      if (error) {
+        fail('Lưu chỉnh sửa thất bại: ' + error.message);
+        return;
+      }
+      if (!data || data.length === 0) {
+        fail('Không chỉnh sửa được feat này (có thể đã được duyệt hoặc bị từ chối).');
+        return;
+      }
+      setEditing(null);
+      resetForm();
+      setMessage({ kind: 'ok', text: 'Đã lưu chỉnh sửa, feat quay lại trạng thái chờ duyệt.' });
+      loadFeats();
+      return;
+    }
+
     const { error } = await supabase.from('feats').insert({
       type: effectiveType,
       subtype: effectiveType === 'army' ? subtype : null,
@@ -161,6 +267,7 @@ export default function FeatPage() {
       content: content.trim(),
       flag_url: flagUrl,
       image_urls: imageUrls,
+      ...numbers,
     });
     setSending(false);
 
@@ -173,13 +280,7 @@ export default function FeatPage() {
       return;
     }
 
-    setTitle('');
-    setContent('');
-    setSubtype('');
-    setFiles([]);
-    setFileKey((k) => k + 1);
-    setFlagFile(null);
-    setFlagKey((k) => k + 1);
+    resetForm();
     setMessage({ kind: 'ok', text: 'Đã gửi, đang chờ duyệt.' });
     loadFeats();
   };
@@ -204,32 +305,31 @@ export default function FeatPage() {
     );
   }
 
-  const isRegister = mode === 'register';
+  const heading = editing ? 'Chỉnh sửa feat' : isRegisterForm ? 'Đăng ký quốc gia' : 'Gửi feat';
 
   return (
     <main className="container">
-      <h1 className="title">{isRegister ? 'Đăng ký quốc gia' : 'Gửi feat'}</h1>
+      <h1 className="title">{heading}</h1>
       <p className="lead">
-        {isRegister && 'Mỗi người chỉ đăng ký một quốc gia. Khi đăng ký được duyệt, bạn mới gửi được các feat khác.'}
-        {mode === 'locked' && 'Các feat khác sẽ mở khóa khi đăng ký quốc gia của bạn được duyệt.'}
-        {mode === 'open' && 'Feat sẽ ở trạng thái chờ duyệt cho đến khi Feater xem xét.'}
+        {editing && 'Sau khi lưu, feat quay lại trạng thái chờ duyệt.'}
+        {!editing && mode === 'register' && 'Mỗi người chỉ đăng ký một quốc gia. Khi đăng ký được duyệt, bạn mới gửi được các feat khác.'}
+        {!editing && mode === 'locked' && 'Các feat khác sẽ mở khóa khi đăng ký quốc gia của bạn được duyệt.'}
+        {!editing && mode === 'open' && 'Feat sẽ ở trạng thái chờ duyệt cho đến khi Feater xem xét.'}
       </p>
 
-      {mode === 'locked' && (
+      {mode === 'locked' && !editing && (
         <div className="card">
           <p className="card-text">
             Đăng ký quốc gia &quot;{registration.title}&quot;:{' '}
             <strong>{STATUS[registration.status]}</strong>.
           </p>
           <p className="list-meta">
-            {registration.status === 'revision'
-              ? 'Feater yêu cầu sửa đăng ký. Tính năng sửa sẽ có ở bước sau.'
-              : 'Hãy đợi Feater xem xét.'}
+            Bạn có thể bấm Chỉnh sửa ở danh sách bên dưới trong lúc chờ duyệt.
           </p>
         </div>
       )}
 
-      {mode !== 'locked' && (
+      {showForm && (
         <div className="card">
           {message && (
             <div className={'message ' + (message.kind === 'ok' ? 'message-ok' : 'message-error')}>
@@ -237,7 +337,7 @@ export default function FeatPage() {
             </div>
           )}
           <form onSubmit={submit}>
-            {mode === 'open' && (
+            {mode === 'open' && !editing && (
               <div className="field">
                 <label htmlFor="type">Loại feat</label>
                 <select id="type" value={type} onChange={(e) => setType(e.target.value)}>
@@ -265,7 +365,7 @@ export default function FeatPage() {
             )}
 
             <div className="field">
-              <label htmlFor="title">{isRegister ? 'Tên quốc gia' : 'Tiêu đề'}</label>
+              <label htmlFor="title">{isRegisterForm ? 'Tên quốc gia' : 'Tiêu đề'}</label>
               <input
                 id="title"
                 type="text"
@@ -277,22 +377,68 @@ export default function FeatPage() {
               />
             </div>
 
-            {isRegister && (
+            {isRegisterForm && (
               <div className="field">
-                <label htmlFor="flag">Cờ quốc gia (bắt buộc, tối đa 5 MB)</label>
+                <label htmlFor="flag">
+                  {editing ? 'Đổi cờ quốc gia (không chọn thì giữ cờ cũ)' : 'Cờ quốc gia (bắt buộc, tối đa 5 MB)'}
+                </label>
                 <input
                   key={flagKey}
                   id="flag"
                   type="file"
                   accept="image/jpeg,image/png,image/webp,image/gif"
                   onChange={onFlagChange}
-                  required
+                  required={!editing}
                 />
               </div>
             )}
 
+            {isRegisterForm && (
+              <>
+                <div className="field">
+                  <label htmlFor="pop">Dân số (triệu người, tối đa {MAX_POP})</label>
+                  <input
+                    id="pop"
+                    type="number"
+                    inputMode="decimal"
+                    min="0.01"
+                    max={MAX_POP}
+                    step="0.01"
+                    value={popInput}
+                    onChange={(e) => setPopInput(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="gdp">GDP (tỷ, tối đa {MAX_GDP})</label>
+                  <input
+                    id="gdp"
+                    type="number"
+                    inputMode="decimal"
+                    min="0.01"
+                    max={MAX_GDP}
+                    step="0.01"
+                    value={gdpInput}
+                    onChange={(e) => setGdpInput(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label>GDP bình quân đầu người (tự tính, không chỉnh được)</label>
+                  <div className={'readout' + (pcTooHigh ? ' readout-warn' : '')}>
+                    {pc === null ? '—' : fmt(pc)}
+                  </div>
+                  {pcTooHigh && (
+                    <span className="list-meta">
+                      Vượt mức tối đa (khoảng {fmt(MAX_PERCAP - 1)}). Hãy giảm GDP hoặc tăng dân số.
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
+
             <div className="field">
-              <label htmlFor="content">{isRegister ? 'Lore và thông tin quốc gia' : 'Nội dung'}</label>
+              <label htmlFor="content">{isRegisterForm ? 'Lore và thông tin quốc gia' : 'Nội dung'}</label>
               <textarea
                 id="content"
                 value={content}
@@ -302,7 +448,11 @@ export default function FeatPage() {
             </div>
 
             <div className="field">
-              <label htmlFor="images">Ảnh đính kèm (tối đa 5 ảnh, mỗi ảnh 5 MB)</label>
+              <label htmlFor="images">
+                {editing
+                  ? 'Đổi ảnh đính kèm (tối đa 5 ảnh, không chọn thì giữ ảnh cũ)'
+                  : 'Ảnh đính kèm (tối đa 5 ảnh, mỗi ảnh 5 MB)'}
+              </label>
               <input
                 key={fileKey}
                 id="images"
@@ -313,9 +463,22 @@ export default function FeatPage() {
               />
             </div>
 
-            <button className="btn btn-discord" type="submit" disabled={sending}>
-              {sending ? 'Đang gửi...' : isRegister ? 'Gửi đăng ký' : 'Gửi feat'}
-            </button>
+            <div className="stack">
+              <button className="btn btn-discord" type="submit" disabled={sending}>
+                {sending
+                  ? 'Đang gửi...'
+                  : editing
+                  ? 'Lưu chỉnh sửa'
+                  : isRegisterForm
+                  ? 'Gửi đăng ký'
+                  : 'Gửi feat'}
+              </button>
+              {editing && (
+                <button className="btn btn-quiet" type="button" onClick={cancelEdit}>
+                  Hủy chỉnh sửa
+                </button>
+              )}
+            </div>
           </form>
         </div>
       )}
@@ -333,6 +496,12 @@ export default function FeatPage() {
                   {typeLabel(f.type)}
                   {f.subtype ? ' · ' + subtypeLabel(f.subtype) : ''}
                 </div>
+                {f.type === 'registration' && f.population && f.gdp_billion != null && (
+                  <div className="list-meta">
+                    Dân số {fmt(f.population / 1000000, 2)} triệu · GDP {fmt(f.gdp_billion, 2)} tỷ · Bình quân{' '}
+                    {fmt(perCapita(f.population / 1000000, f.gdp_billion))}
+                  </div>
+                )}
                 {(f.flag_url || (f.image_urls && f.image_urls.length > 0)) && (
                   <div className="thumbs">
                     {f.flag_url && <img src={f.flag_url} alt="Cờ" className="thumb" />}
@@ -340,6 +509,15 @@ export default function FeatPage() {
                       <img key={u} src={u} alt="" className="thumb" />
                     ))}
                   </div>
+                )}
+                {(f.status === 'pending' || f.status === 'revision') && (
+                  <button
+                    className="btn btn-quiet btn-small"
+                    type="button"
+                    onClick={() => startEdit(f)}
+                  >
+                    Chỉnh sửa
+                  </button>
                 )}
               </div>
               <span className="badge">{STATUS[f.status] || f.status}</span>
