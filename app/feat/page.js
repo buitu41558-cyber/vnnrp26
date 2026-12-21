@@ -600,4 +600,3 @@ export default function FeatPage() {
                 )}
                 {(f.flag_url || (f.image_urls && f.image_urls.length > 0)) && (
                   <div className="thumbs">
-                   
