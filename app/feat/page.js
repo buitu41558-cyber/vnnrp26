@@ -23,8 +23,8 @@ const STATUS = {
 };
 
 const MAX_BYTES = 5 * 1024 * 1024;
-const MAX_POP = 15; // triệu người
-const MAX_GDP = 35; // tỷ
+const MAX_POP = 15000000; // người
+const MAX_GDP = 35000000000;
 const MAX_PERCAP = 2334; // GDP bình quân tối đa (35 tỷ / 15 triệu, làm tròn lên)
 
 function typeLabel(type) {
@@ -41,9 +41,9 @@ function fileExt(file) {
   return (file.name.split('.').pop() || 'jpg').toLowerCase();
 }
 
-function perCapita(popM, gdpB) {
-  if (!(popM > 0) || !(gdpB > 0)) return null;
-  return (gdpB / popM) * 1000;
+function perCapita(pop, gdp) {
+  if (!(pop > 0) || !(gdp > 0)) return null;
+  return gdp / pop;
 }
 
 function fmt(n, digits = 0) {
@@ -73,7 +73,7 @@ export default function FeatPage() {
     const { data, error } = await supabase
       .from('feats')
       .select(
-        'id, type, subtype, title, content, status, flag_url, image_urls, population, gdp_billion, created_at'
+        'id, type, subtype, title, content, status, flag_url, image_urls, population, gdp, created_at'
       )
       .order('created_at', { ascending: false });
     if (!error) setFeats(data || []);
@@ -95,12 +95,24 @@ export default function FeatPage() {
   const isRegisterForm = effectiveType === 'registration';
   const showForm = Boolean(editing) || mode !== 'locked';
 
-  const popM = parseFloat(popInput);
-  const gdpB = parseFloat(gdpInput);
-  const pc = perCapita(popM, gdpB);
+  const popN = Number(popInput || 0);
+  const gdpN = Number(gdpInput || 0);
+  const pc = perCapita(popN, gdpN);
   const pcTooHigh = pc !== null && pc > MAX_PERCAP;
 
   const fail = (text) => setMessage({ kind: 'error', text });
+
+  const onNumberChange = (setter, max) => (e) => {
+    const digits = e.target.value.replace(/\D/g, '');
+    if (digits === '') {
+      setter('');
+      return;
+    }
+    const n = Number(digits);
+    setter(n > max ? '0' : String(n));
+  };
+
+  const shown = (v) => (v === '' ? '' : Number(v).toLocaleString('vi-VN'));
 
   const resetForm = () => {
     setSubtype('');
@@ -121,8 +133,8 @@ export default function FeatPage() {
     setSubtype(f.subtype || '');
     setTitle(f.title || '');
     setContent(f.content || '');
-    setPopInput(f.population ? String(f.population / 1000000) : '');
-    setGdpInput(f.gdp_billion != null ? String(f.gdp_billion) : '');
+    setPopInput(f.population ? String(f.population) : '');
+    setGdpInput(f.gdp != null ? String(f.gdp) : '');
     setMessage(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -182,12 +194,12 @@ export default function FeatPage() {
     }
 
     if (isRegisterForm) {
-      if (!(popM > 0 && popM <= MAX_POP)) {
-        fail('Dân số phải lớn hơn 0 và tối đa ' + MAX_POP + ' triệu người.');
+      if (!(popN > 0 && popN <= MAX_POP)) {
+        fail('Bắt buộc ghi dân số (lớn hơn 0, tối đa ' + fmt(MAX_POP) + ' người).');
         return;
       }
-      if (!(gdpB > 0 && gdpB <= MAX_GDP)) {
-        fail('GDP phải lớn hơn 0 và tối đa ' + MAX_GDP + ' tỷ.');
+      if (!(gdpN > 0 && gdpN <= MAX_GDP)) {
+        fail('Bắt buộc ghi GDP (lớn hơn 0, tối đa ' + fmt(MAX_GDP) + ').');
         return;
       }
       if (pcTooHigh) {
@@ -225,7 +237,7 @@ export default function FeatPage() {
     }
 
     const numbers = isRegisterForm
-      ? { population: Math.round(popM * 1000000), gdp_billion: gdpB }
+      ? { population: popN, gdp: gdpN }
       : {};
 
     if (editing) {
@@ -396,30 +408,26 @@ export default function FeatPage() {
             {isRegisterForm && (
               <>
                 <div className="field">
-                  <label htmlFor="pop">Dân số (triệu người, tối đa {MAX_POP})</label>
+                  <label htmlFor="pop">Dân số (người, tối đa {fmt(MAX_POP)}) - bắt buộc</label>
                   <input
                     id="pop"
-                    type="number"
-                    inputMode="decimal"
-                    min="0.01"
-                    max={MAX_POP}
-                    step="0.01"
-                    value={popInput}
-                    onChange={(e) => setPopInput(e.target.value)}
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="Ví dụ: 12.000.000"
+                    value={shown(popInput)}
+                    onChange={onNumberChange(setPopInput, MAX_POP)}
                     required
                   />
                 </div>
                 <div className="field">
-                  <label htmlFor="gdp">GDP (tỷ, tối đa {MAX_GDP})</label>
+                  <label htmlFor="gdp">GDP (tối đa {fmt(MAX_GDP)}) - bắt buộc</label>
                   <input
                     id="gdp"
-                    type="number"
-                    inputMode="decimal"
-                    min="0.01"
-                    max={MAX_GDP}
-                    step="0.01"
-                    value={gdpInput}
-                    onChange={(e) => setGdpInput(e.target.value)}
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="Ví dụ: 30.000.000.000"
+                    value={shown(gdpInput)}
+                    onChange={onNumberChange(setGdpInput, MAX_GDP)}
                     required
                   />
                 </div>
@@ -464,7 +472,7 @@ export default function FeatPage() {
             </div>
 
             <div className="stack">
-              <button className="btn btn-discord" type="submit" disabled={sending}>
+              <button className="btn btn-discord" type="submit" disabled={sending || (isRegisterForm && !(popN > 0 && gdpN > 0))}>
                 {sending
                   ? 'Đang gửi...'
                   : editing
@@ -496,10 +504,10 @@ export default function FeatPage() {
                   {typeLabel(f.type)}
                   {f.subtype ? ' · ' + subtypeLabel(f.subtype) : ''}
                 </div>
-                {f.type === 'registration' && f.population && f.gdp_billion != null && (
+                {f.type === 'registration' && f.population && f.gdp != null && (
                   <div className="list-meta">
-                    Dân số {fmt(f.population / 1000000, 2)} triệu · GDP {fmt(f.gdp_billion, 2)} tỷ · Bình quân{' '}
-                    {fmt(perCapita(f.population / 1000000, f.gdp_billion))}
+                    Dân số {fmt(f.population)} · GDP {fmt(f.gdp)} · Bình quân{' '}
+                    {fmt(perCapita(f.population, f.gdp))}
                   </div>
                 )}
                 {(f.flag_url || (f.image_urls && f.image_urls.length > 0)) && (
