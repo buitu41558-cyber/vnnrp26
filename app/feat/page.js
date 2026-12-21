@@ -23,6 +23,7 @@ const STATUS = {
 };
 
 const MAX_BYTES = 5 * 1024 * 1024;
+const DEFAULT_TITLE = 'Tổng thống';
 const MAX_POP = 15000000; // người
 const MAX_GDP = 35000000000;
 const MAX_PERCAP = 2334; // GDP bình quân tối đa (35 tỷ / 15 triệu, làm tròn lên)
@@ -60,6 +61,10 @@ export default function FeatPage() {
   const [subtype, setSubtype] = useState('');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
+  const [regime, setRegime] = useState('');
+  const [ideology, setIdeology] = useState('');
+  const [leaderName, setLeaderName] = useState('');
+  const [leaderTitle, setLeaderTitle] = useState('');
   const [popInput, setPopInput] = useState('');
   const [gdpInput, setGdpInput] = useState('');
   const [files, setFiles] = useState([]);
@@ -73,7 +78,7 @@ export default function FeatPage() {
     const { data, error } = await supabase
       .from('feats')
       .select(
-        'id, type, subtype, title, content, status, flag_url, image_urls, population, gdp, created_at'
+        'id, type, subtype, title, content, status, flag_url, image_urls, population, gdp, regime, ideology, leader_name, leader_title, created_at'
       )
       .order('created_at', { ascending: false });
     if (!error) setFeats(data || []);
@@ -114,10 +119,19 @@ export default function FeatPage() {
 
   const shown = (v) => (v === '' ? '' : Number(v).toLocaleString('vi-VN'));
 
+  const accountName = () => {
+    const meta = (user && user.user_metadata) || {};
+    return meta.full_name || meta.name || 'Người chơi';
+  };
+
   const resetForm = () => {
     setSubtype('');
     setTitle('');
     setContent('');
+    setRegime('');
+    setIdeology('');
+    setLeaderName('');
+    setLeaderTitle('');
     setPopInput('');
     setGdpInput('');
     setFiles([]);
@@ -133,6 +147,10 @@ export default function FeatPage() {
     setSubtype(f.subtype || '');
     setTitle(f.title || '');
     setContent(f.content || '');
+    setRegime(f.regime || '');
+    setIdeology(f.ideology || '');
+    setLeaderName(f.leader_name || '');
+    setLeaderTitle(f.leader_title || '');
     setPopInput(f.population ? String(f.population) : '');
     setGdpInput(f.gdp != null ? String(f.gdp) : '');
     setMessage(null);
@@ -194,6 +212,10 @@ export default function FeatPage() {
     }
 
     if (isRegisterForm) {
+      if (!regime.trim() || !ideology.trim()) {
+        fail('Bắt buộc ghi chế độ và hệ tư tưởng.');
+        return;
+      }
       if (!(popN > 0 && popN <= MAX_POP)) {
         fail('Bắt buộc ghi dân số (lớn hơn 0, tối đa ' + fmt(MAX_POP) + ' người).');
         return;
@@ -237,7 +259,14 @@ export default function FeatPage() {
     }
 
     const numbers = isRegisterForm
-      ? { population: popN, gdp: gdpN }
+      ? {
+          population: popN,
+          gdp: gdpN,
+          regime: regime.trim(),
+          ideology: ideology.trim(),
+          leader_name: leaderName.trim() || accountName(),
+          leader_title: leaderTitle.trim() || DEFAULT_TITLE,
+        }
       : {};
 
     if (editing) {
@@ -408,6 +437,52 @@ export default function FeatPage() {
             {isRegisterForm && (
               <>
                 <div className="field">
+                  <label htmlFor="regime">Chế độ - bắt buộc</label>
+                  <input
+                    id="regime"
+                    type="text"
+                    value={regime}
+                    onChange={(e) => setRegime(e.target.value)}
+                    maxLength={100}
+                    placeholder="Ví dụ: quân chủ lập hiến"
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="ideology">Hệ tư tưởng - bắt buộc</label>
+                  <input
+                    id="ideology"
+                    type="text"
+                    value={ideology}
+                    onChange={(e) => setIdeology(e.target.value)}
+                    maxLength={100}
+                    placeholder="Ví dụ: dân tộc chủ nghĩa"
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="leaderName">Lãnh đạo (không bắt buộc, bỏ trống sẽ lấy tên tài khoản của bạn)</label>
+                  <input
+                    id="leaderName"
+                    type="text"
+                    value={leaderName}
+                    onChange={(e) => setLeaderName(e.target.value)}
+                    maxLength={100}
+                    placeholder={accountName()}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="leaderTitle">Chức vị (không bắt buộc, bỏ trống sẽ là {DEFAULT_TITLE})</label>
+                  <input
+                    id="leaderTitle"
+                    type="text"
+                    value={leaderTitle}
+                    onChange={(e) => setLeaderTitle(e.target.value)}
+                    maxLength={100}
+                    placeholder={DEFAULT_TITLE}
+                  />
+                </div>
+                <div className="field">
                   <label htmlFor="pop">Dân số (người, tối đa {fmt(MAX_POP)}) - bắt buộc</label>
                   <input
                     id="pop"
@@ -510,29 +585,19 @@ export default function FeatPage() {
                     {fmt(perCapita(f.population, f.gdp))}
                   </div>
                 )}
-                {(f.flag_url || (f.image_urls && f.image_urls.length > 0)) && (
-                  <div className="thumbs">
-                    {f.flag_url && <img src={f.flag_url} alt="Cờ" className="thumb" />}
-                    {(f.image_urls || []).map((u) => (
-                      <img key={u} src={u} alt="" className="thumb" />
-                    ))}
+                {f.type === 'registration' && (f.regime || f.ideology) && (
+                  <div className="list-meta">
+                    {f.regime ? 'Chế độ: ' + f.regime : ''}
+                    {f.regime && f.ideology ? ' · ' : ''}
+                    {f.ideology ? 'Hệ tư tưởng: ' + f.ideology : ''}
                   </div>
                 )}
-                {(f.status === 'pending' || f.status === 'revision') && (
-                  <button
-                    className="btn btn-quiet btn-small"
-                    type="button"
-                    onClick={() => startEdit(f)}
-                  >
-                    Chỉnh sửa
-                  </button>
+                {f.type === 'registration' && f.leader_name && (
+                  <div className="list-meta">
+                    Lãnh đạo: {f.leader_name}
+                    {f.leader_title ? ' (' + f.leader_title + ')' : ''}
+                  </div>
                 )}
-              </div>
-              <span className="badge">{STATUS[f.status] || f.status}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </main>
-  );
-}
+                {(f.flag_url || (f.image_urls && f.image_urls.length > 0)) && (
+                  <div className="thumbs">
+                   
